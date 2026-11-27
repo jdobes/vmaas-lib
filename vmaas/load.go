@@ -24,7 +24,8 @@ var (
 )
 
 var loadFuncs = []func(c *Cache){
-	loadPkgNames, loadUpdates, loadUpdatesIndex, loadEvrMaps, loadArchs, loadArchCompat, loadRepoDetails,
+	loadPkgNames, loadUnpatchedName2BinaryNameIDs, loadUpdates, loadUpdatesIndex, loadEvrMaps, loadArchs,
+	loadArchCompat, loadRepoDetails,
 	loadLabel2ContentSetID, loadContentSetID2PkgNameIDs, loadSrcPkgNameID2ContentSetIDs, loadPkgRepos, loadErrata,
 	loadPkgErratum, loadErratumRepoIDs, loadCves, loadPkgErratumModule, loadModule2IDs, loadModuleRequires,
 	loadDBChanges, loadString, loadOSReleaseDetails,
@@ -382,6 +383,32 @@ func loadPkgDetails(c *Cache) {
 	c.PackageDetails = id2pkdDetail
 	c.Nevra2PkgID = nevra2id
 	c.SrcPkgID2PkgID = srcPkgID2PkgID
+}
+
+func loadUnpatchedName2BinaryNameIDs(c *Cache) {
+	defer utils.TimeTrack(time.Now(), "UnpatchedName2BinaryNameIDs")
+
+	if c.DumpSchemaVersion < 7 {
+		c.UnpatchedName2BinaryNameIDs = map[NameID][]NameID{}
+		return
+	}
+
+	rows := getAllRows("src_pkg_name_rpm_name", "src_pkg_name_id,rpm_name_id")
+	nameIDs := make(map[NameID][]NameID)
+	for rows.Next() {
+		var sourceNameID NameID
+		var rpmNameID sql.NullInt64
+		if err := rows.Scan(&sourceNameID, &rpmNameID); err != nil {
+			panic(err)
+		}
+		if _, found := nameIDs[sourceNameID]; !found {
+			nameIDs[sourceNameID] = []NameID{}
+		}
+		if rpmNameID.Valid {
+			nameIDs[sourceNameID] = append(nameIDs[sourceNameID], NameID(rpmNameID.Int64))
+		}
+	}
+	c.UnpatchedName2BinaryNameIDs = nameIDs
 }
 
 func loadRepoDetails(c *Cache) { //nolint: funlen
