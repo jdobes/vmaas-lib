@@ -29,6 +29,11 @@ type unpatchedPackageKey struct {
 	module string
 }
 
+type unpatchedBinaryCpeName struct {
+	cpeID  CpeID
+	nameID NameID
+}
+
 type unpatchedCpeMatcher struct {
 	cache       *Cache
 	matchingIDs map[CpeID]map[CpeID]bool
@@ -154,26 +159,33 @@ func (m *unpatchedCpeMatcher) matches(repositoryCpeID CpeID, csafCpeID CpeID) bo
 	return m.matchingIDs[repositoryCpeID][csafCpeID]
 }
 
-func (c *Cache) unpatchedBinaryNames(nameID NameID, cpeID CpeID, matcher *unpatchedCpeMatcher) []NameID {
-	names := map[NameID]bool{}
+func (c *Cache) unpatchedBinaryCpeNames(
+	nameID NameID, csafCpeID CpeID, matcher *unpatchedCpeMatcher,
+) []unpatchedBinaryCpeName {
+	names := map[unpatchedBinaryCpeName]bool{}
 	for repositoryCpeID, binaryNameIDs := range c.UnpatchedSourceCpe2BinaryNameIDs[nameID] {
-		if !matcher.matches(repositoryCpeID, cpeID) {
+		if !matcher.matches(repositoryCpeID, csafCpeID) {
 			continue
 		}
 		for _, binaryNameID := range binaryNameIDs {
-			names[binaryNameID] = true
+			names[unpatchedBinaryCpeName{repositoryCpeID, binaryNameID}] = true
 		}
 	}
 	if len(names) > 0 {
-		binaryNameIDs := make([]NameID, 0, len(names))
-		for binaryNameID := range names {
-			binaryNameIDs = append(binaryNameIDs, binaryNameID)
+		binaryCpeNames := make([]unpatchedBinaryCpeName, 0, len(names))
+		for binaryCpeName := range names {
+			binaryCpeNames = append(binaryCpeNames, binaryCpeName)
 		}
-		slices.Sort(binaryNameIDs)
-		return binaryNameIDs
+		slices.SortFunc(binaryCpeNames, func(a, b unpatchedBinaryCpeName) int {
+			if cpe := cmp.Compare(a.cpeID, b.cpeID); cpe != 0 {
+				return cpe
+			}
+			return cmp.Compare(a.nameID, b.nameID)
+		})
+		return binaryCpeNames
 	}
 	if c.UnpatchedBinaryNameIDs[nameID] {
-		return []NameID{nameID}
+		return []unpatchedBinaryCpeName{{csafCpeID, nameID}}
 	}
 	return nil
 }
@@ -194,7 +206,7 @@ func unpatchedModuleKey(module ModuleStream) string {
 	return module.Module + ":" + module.Stream
 }
 
-func (c *Cache) forEachUnpatchedProduct(nameID NameID, cpeID CpeID, cpe string, products map[CSAFProductID]CSAFCVEs,
+func (c *Cache) forEachUnpatchedProduct(nameID NameID, csafCpeID CpeID, products map[CSAFProductID]CSAFCVEs,
 	filters *unpatchedFilters, matcher *unpatchedCpeMatcher, visit func(unpatchedPackageKey, []CVEID),
 ) {
 	for productID, cves := range products {
@@ -204,9 +216,10 @@ func (c *Cache) forEachUnpatchedProduct(nameID NameID, cpeID CpeID, cpe string, 
 			continue
 		}
 		module := unpatchedModuleKey(product.ModuleStream)
-		for _, binaryNameID := range c.unpatchedBinaryNames(nameID, cpeID, matcher) {
-			name := c.ID2Packagename[binaryNameID]
-			if name != "" && matchesUnpatchedPatterns(filters.names, name) {
+		for _, binaryCpeName := range c.unpatchedBinaryCpeNames(nameID, csafCpeID, matcher) {
+			name := c.ID2Packagename[binaryCpeName.nameID]
+			cpe := string(c.CpeID2Label[binaryCpeName.cpeID])
+			if name != "" && filters.matchesCPE(cpe) && matchesUnpatchedPatterns(filters.names, name) {
 				visit(unpatchedPackageKey{name, cpe, module}, cves.Unfixed)
 			}
 		}
@@ -219,11 +232,7 @@ func (c *Cache) forEachUnpatchedPackage(
 	filters *unpatchedFilters, matcher *unpatchedCpeMatcher, visit func(unpatchedPackageKey, []CVEID),
 ) {
 	for cn, products := range c.CSAFCVEs[DefaultVariantSuffix] {
-		cpe := string(c.CpeID2Label[cn.CpeID])
-		if !filters.matchesCPE(cpe) {
-			continue
-		}
-		c.forEachUnpatchedProduct(cn.NameID, cn.CpeID, cpe, products, filters, matcher, visit)
+		c.forEachUnpatchedProduct(cn.NameID, cn.CpeID, products, filters, matcher, visit)
 	}
 }
 

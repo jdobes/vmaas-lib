@@ -138,6 +138,31 @@ func TestUnpatchedPackagesUsesCpeScopedSourceMappings(t *testing.T) {
 	}, res.Packages)
 }
 
+func TestUnpatchedPackagesUsesRepositoryCpeInResponse(t *testing.T) {
+	api := unpatchedPackagesFixture()
+	const repositoryCpeID CpeID = 10
+	repositoryCpe := CpeLabel("cpe:/o:redhat:enterprise_linux:8::baseos")
+	csafCpe := CpeLabel("cpe:/o:redhat:enterprise_linux:8")
+	api.Cache.CpeID2Label[repositoryCpeID] = repositoryCpe
+	api.Cache.CpeLabel2ID = map[CpeLabel]CpeID{repositoryCpe: repositoryCpeID, csafCpe: 8}
+	api.Cache.ReleaseGraphs = []ReleaseGraph{{
+		GetByCpe: map[CpeLabel][]*ReleaseNode{
+			repositoryCpe: {{CPEs: []CpeLabel{csafCpe}}},
+		},
+	}}
+	api.Cache.UnpatchedSourceCpe2BinaryNameIDs[1] = map[CpeID][]NameID{repositoryCpeID: {1, 2}, 9: {1, 2}}
+
+	res, err := api.UnpatchedPackages(&UnpatchedPackagesRequest{
+		PackageNames: []string{".*"},
+		Cpes:         []string{string(repositoryCpe)},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, UnpatchedPackageList{
+		"nodejs":      {string(repositoryCpe): {"nodejs:20": {"CVE-4"}}},
+		"nodejs-libs": {string(repositoryCpe): {"nodejs:20": {"CVE-4"}}},
+	}, res.Packages)
+}
+
 func TestUnpatchedCpeMatcher(t *testing.T) {
 	const (
 		sourceNameID NameID = 1
@@ -163,8 +188,8 @@ func TestUnpatchedCpeMatcher(t *testing.T) {
 	}
 
 	matcher := newUnpatchedCpeMatcher(&c)
-	assert.Equal(t, []NameID{binaryNameID}, c.unpatchedBinaryNames(sourceNameID, csafCpeID, matcher))
-	assert.Empty(t, c.unpatchedBinaryNames(sourceNameID, otherCpeID, matcher))
+	assert.Equal(t, []unpatchedBinaryCpeName{{repoCpeID, binaryNameID}}, c.unpatchedBinaryCpeNames(sourceNameID, csafCpeID, matcher))
+	assert.Empty(t, c.unpatchedBinaryCpeNames(sourceNameID, otherCpeID, matcher))
 }
 
 func TestUnpatchedPackagesPagination(t *testing.T) {
